@@ -3,6 +3,7 @@ import { MOCK_STORES } from "@/mocks/data/stores";
 import { initReviews, addReview as persistAddReview } from "@/mocks/data/reviews";
 import { MOCK_FAVORITES } from "@/mocks/data/users";
 import { useAuth } from "@/contexts/AuthContext";
+import localDB from "@/services/localDB";
 
 /**
  * Custom hook để quản lý dữ liệu stores
@@ -17,22 +18,16 @@ export const useStoreData = () => {
     // State để lưu danh sách favorites của user hiện tại
     // Lưu theo format: favorites_${userId} = [storeId1, storeId2, ...]
     const [favorites, setFavorites] = useState(() => {
-        if (!currentUser?.id) return [];
-        
         try {
-            const storageKey = `favorites_${currentUser.id}`;
-            const saved = localStorage.getItem(storageKey);
-            if (saved) {
-                const parsed = JSON.parse(saved);
-                return Array.isArray(parsed) ? parsed : [];
-            }
+            if (!currentUser?.id) return [];
+            const saved = localDB.getFavoritesForUser(currentUser.id);
+            if (Array.isArray(saved)) return saved;
         } catch (e) {
-            console.error("Error parsing favorites:", e);
+            console.error('Error reading favorites via localDB', e);
         }
-        
         // Fallback: Load từ MOCK_FAVORITES cho user này
         return MOCK_FAVORITES
-            .filter(fav => fav.user_id === currentUser.id)
+            .filter(fav => fav.user_id === currentUser?.id)
             .map(fav => fav.store_id);
     });
 
@@ -44,13 +39,9 @@ export const useStoreData = () => {
         }
         
         try {
-            const storageKey = `favorites_${currentUser.id}`;
-            const saved = localStorage.getItem(storageKey);
-            if (saved) {
-                const parsed = JSON.parse(saved);
-                setFavorites(Array.isArray(parsed) ? parsed : []);
-            } else {
-                // Load từ MOCK_FAVORITES nếu chưa có trong localStorage
+            const saved = localDB.getFavoritesForUser(currentUser.id);
+            if (Array.isArray(saved)) setFavorites(saved);
+            else {
                 const mockFavs = MOCK_FAVORITES
                     .filter(fav => fav.user_id === currentUser.id)
                     .map(fav => fav.store_id);
@@ -67,10 +58,21 @@ export const useStoreData = () => {
         if (!currentUser?.id) return;
         
         try {
-            const storageKey = `favorites_${currentUser.id}`;
-            localStorage.setItem(storageKey, JSON.stringify(favorites));
+            localDB.setFavoritesForUser(currentUser.id, favorites);
         } catch (e) {
             console.error("Error saving favorites:", e);
+        }
+    }, [favorites, currentUser?.id]);
+
+    // Also keep a global index for compatibility with older code / builds
+    // keep a global index too for compatibility and cross-tab/debugging
+    useEffect(() => {
+        try {
+            if (currentUser?.id) {
+                localDB.setFavoritesForUser(currentUser.id, favorites);
+            }
+        } catch (e) {
+            // non-fatal
         }
     }, [favorites, currentUser?.id]);
 
