@@ -72,8 +72,25 @@ export const FAVORITES_GLOBAL_KEY = 'favorites_data';
 export const getFavoritesForUser = (userId) => {
   if (!userId) return [];
   const key = `favorites_${userId}`;
-  const arr = getItem(key, []);
-  return Array.isArray(arr) ? arr : [];
+  // Primary: read dedicated favorites key
+  const arr = getItem(key, null);
+  if (Array.isArray(arr)) return arr;
+
+  // Fallback: try to read persisted `mockUsers` and a `favorites` field per user
+  try {
+    const raw = typeof window !== 'undefined' ? localStorage.getItem('mockUsers') : null;
+    if (raw) {
+      const parsed = safeParse(raw, null);
+      if (Array.isArray(parsed)) {
+        const u = parsed.find((x) => Number(x?.id) === Number(userId));
+        if (u && Array.isArray(u.favorites)) return u.favorites;
+      }
+    }
+  } catch (e) {
+    // ignore and fall back to empty
+  }
+
+  return [];
 };
 
 export const setFavoritesForUser = (userId, arr) => {
@@ -89,6 +106,29 @@ export const setFavoritesForUser = (userId, arr) => {
     // also store to localforage (async)
     if (localForage) {
       localForage.setItem(FAVORITES_GLOBAL_KEY, [...myEntries, ...filtered]).catch(() => {});
+    }
+    
+    // Persist favorites into mockUsers (so favorites survive refresh and are available
+    // when code reads `mockUsers` as the single source of truth)
+    try {
+      const raw = typeof window !== 'undefined' ? localStorage.getItem('mockUsers') : null;
+      let parsed = Array.isArray(raw) ? safeParse(raw, []) : [];
+      if (!Array.isArray(parsed)) parsed = [];
+
+      const idx = parsed.findIndex(u => Number(u?.id) === Number(userId));
+      const favArray = Array.isArray(arr) ? arr : [];
+
+      if (idx >= 0) {
+        // replace favorites for existing user
+        parsed[idx] = { ...parsed[idx], favorites: favArray };
+      } else {
+        // if no existing user, try to append a minimal record so tests can read it
+        parsed.push({ id: userId, favorites: favArray });
+      }
+
+      try { localStorage.setItem('mockUsers', JSON.stringify(parsed)); } catch(e) {}
+    } catch (e) {
+      // non-fatal
     }
   } catch (e) {
     // non-fatal
