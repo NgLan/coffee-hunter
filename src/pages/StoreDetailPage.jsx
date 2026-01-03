@@ -21,18 +21,23 @@ const StoreDetailPage = () => {
     getReviewsByStoreId,
     isFavorite,
     toggleFavorite,
+    addReview,
   } = useStoreData();
 
   const store = getStoreById(id);
 
-  // Reviews
-  const [reviews, setReviews] = useState(() => {
-    if (!id) return [];
-    return getReviewsByStoreId(parseInt(id)) || [];
-  });
+  // Reviews (read from central hook so updates propagate)
+  const reviews = id ? getReviewsByStoreId(parseInt(id)) || [] : [];
 
-  const handleNewReview = (newReview) => {
-    setReviews((prev) => [newReview, ...prev]);
+  const handleAddReview = (storeId, payload) => {
+    if (typeof addReview === "function") {
+      try {
+        addReview(storeId, payload);
+      } catch (e) {
+        // swallow so UI doesn't crash; devtools will show errors
+        console.error("addReview failed", e);
+      }
+    }
   };
 
   const [selectedImage, setSelectedImage] = useState(0);
@@ -116,15 +121,13 @@ const StoreDetailPage = () => {
                 <Button
                   size="icon"
                   variant="secondary"
-                  className={`absolute right-4 top-4 h-10 w-10 rounded-full shadow-lg transition-all ${
-                    isLiked ? "bg-red-500 hover:bg-red-600" : ""
-                  }`}
+                  className={`absolute right-4 top-4 h-10 w-10 rounded-full shadow-lg transition-all ${isLiked ? "bg-red-500 hover:bg-red-600" : ""
+                    }`}
                   onClick={() => toggleFavorite(store.id)}
                 >
                   <Heart
-                    className={`h-5 w-5 transition-all ${
-                      isLiked ? "fill-white text-white" : ""
-                    }`}
+                    className={`h-5 w-5 transition-all ${isLiked ? "fill-white text-white" : ""
+                      }`}
                   />
                 </Button>
               </div>
@@ -135,11 +138,10 @@ const StoreDetailPage = () => {
                   <button
                     key={idx}
                     onClick={() => setSelectedImage(idx)}
-                    className={`overflow-hidden rounded-lg border-2 transition-all ${
-                      selectedImage === idx
+                    className={`overflow-hidden rounded-lg border-2 transition-all ${selectedImage === idx
                         ? "border-primary"
                         : "border-transparent"
-                    }`}
+                      }`}
                   >
                     <img
                       src={img}
@@ -226,10 +228,16 @@ const StoreDetailPage = () => {
             )}
 
             {/* Review Form */}
-            
+
 
             {/* Reviews */}
-            <ReviewSection reviews={reviews} />
+            <ReviewSection
+              reviews={reviews}
+              isAuthenticated={isAuthenticated}
+              currentUser={currentUser}
+              onAddReview={handleAddReview}
+              storeId={store.id}
+            />
           </div>
 
           {/* RIGHT COLUMN */}
@@ -241,15 +249,13 @@ const StoreDetailPage = () => {
                   <Button
                     size="icon"
                     variant="ghost"
-                    className={`transition-all ${
-                      isLiked ? "bg-red-100 hover:bg-red-200" : ""
-                    }`}
+                    className={`transition-all ${isLiked ? "bg-red-100 hover:bg-red-200" : ""
+                      }`}
                     onClick={() => toggleFavorite(store.id)}
                   >
                     <Heart
-                      className={`h-6 w-6 transition-all ${
-                        isLiked ? "fill-red-500 text-red-500" : ""
-                      }`}
+                      className={`h-6 w-6 transition-all ${isLiked ? "fill-red-500 text-red-500" : ""
+                        }`}
                     />
                   </Button>
                 </div>
@@ -259,11 +265,10 @@ const StoreDetailPage = () => {
                   {[...Array(5)].map((_, i) => (
                     <Star
                       key={i}
-                      className={`h-5 w-5 ${
-                        i < Math.floor(store.avg_rating)
+                      className={`h-5 w-5 ${i < Math.floor(store.avg_rating)
                           ? "fill-yellow-400 text-yellow-400"
                           : "text-gray-300"
-                      }`}
+                        }`}
                     />
                   ))}
                 </div>

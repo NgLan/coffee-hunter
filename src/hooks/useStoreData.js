@@ -1,78 +1,72 @@
 import { useState, useMemo, useEffect } from "react";
 import { MOCK_STORES } from "@/mocks/data/stores";
-import { initReviews, addReview as persistAddReview } from "@/mocks/data/reviews";
+import { MOCK_REVIEWS } from "@/mocks/data/reviews";
+import { 
+    getAllReviews, 
+    addReview as firebaseAddReview,
+    initializeFirestoreReviews 
+} from "@/services/reviewService";
 import { MOCK_FAVORITES } from "@/mocks/data/users";
 import { useAuth } from "@/contexts/AuthContext";
+import localDB from "@/services/localDB";
 
 /**
  * Custom hook để quản lý dữ liệu stores
  * Bao gồm filter, sort và các thao tác liên quan
  * Favorites được lưu theo từng user trong localStorage
+ * Reviews được lưu trong Firebase Firestore
  */
 export const useStoreData = () => {
     const { currentUser, isAuthenticated } = useAuth();
     const [stores, setStores] = useState(MOCK_STORES);
-    const [reviews, setReviews] = useState(() => initReviews());
+    const [reviews, setReviews] = useState([]);
+    const [isLoadingReviews, setIsLoadingReviews] = useState(true);
     
     // State để lưu danh sách favorites của user hiện tại
     // Lưu theo format: favorites_${userId} = [storeId1, storeId2, ...]
-    const [favorites, setFavorites] = useState(() => {
-        if (!currentUser?.id) return [];
-        
-        try {
-            const storageKey = `favorites_${currentUser.id}`;
-            const saved = localStorage.getItem(storageKey);
-            if (saved) {
-                const parsed = JSON.parse(saved);
-                return Array.isArray(parsed) ? parsed : [];
+    const [favorites, setFavorites] = useState([]);
+
+const [isHydrated, setIsHydrated] = useState(false);
+
+    // Load reviews from Firebase on mount
+    useEffect(() => {
+        const loadReviews = async () => {
+            try {
+                setIsLoadingReviews(true);
+                // Initialize Firestore with mock data if empty
+                await initializeFirestoreReviews();
+                // Get all reviews
+                const firestoreReviews = await getAllReviews();
+                setReviews(firestoreReviews);
+            } catch (error) {
+                console.error('Failed to load reviews from Firebase, using mock data:', error);
+                setReviews(MOCK_REVIEWS);
+            } finally {
+                setIsLoadingReviews(false);
             }
-        } catch (e) {
-            console.error("Error parsing favorites:", e);
-        }
+        };
         
-        // Fallback: Load từ MOCK_FAVORITES cho user này
-        return MOCK_FAVORITES
-            .filter(fav => fav.user_id === currentUser.id)
-            .map(fav => fav.store_id);
-    });
+        loadReviews();
+    }, []);
 
     // Load favorites khi user thay đổi (login/logout)
     useEffect(() => {
-        if (!currentUser?.id) {
-            setFavorites([]);
-            return;
-        }
-        
-        try {
-            const storageKey = `favorites_${currentUser.id}`;
-            const saved = localStorage.getItem(storageKey);
-            if (saved) {
-                const parsed = JSON.parse(saved);
-                setFavorites(Array.isArray(parsed) ? parsed : []);
-            } else {
-                // Load từ MOCK_FAVORITES nếu chưa có trong localStorage
-                const mockFavs = MOCK_FAVORITES
-                    .filter(fav => fav.user_id === currentUser.id)
-                    .map(fav => fav.store_id);
-                setFavorites(mockFavs);
-            }
-        } catch (e) {
-            console.error("Error loading favorites:", e);
-            setFavorites([]);
-        }
-    }, [currentUser?.id]);
+    if (!currentUser?.id) {
+        setFavorites([]);
+        setIsHydrated(false);
+        return;
+    }
+
+    const saved = localDB.getFavoritesForUser(currentUser.id);
+    setFavorites(Array.isArray(saved) ? saved : []);
+    setIsHydrated(true);
+}, [currentUser?.id]);
 
     // Sync favorites với localStorage mỗi khi thay đổi
     useEffect(() => {
-        if (!currentUser?.id) return;
-        
-        try {
-            const storageKey = `favorites_${currentUser.id}`;
-            localStorage.setItem(storageKey, JSON.stringify(favorites));
-        } catch (e) {
-            console.error("Error saving favorites:", e);
-        }
-    }, [favorites, currentUser?.id]);
+    if (!currentUser?.id || !isHydrated) return;
+    localDB.setFavoritesForUser(currentUser.id, favorites);
+}, [favorites, currentUser?.id, isHydrated]);
 
     // Lấy reviews theo store ID
     const getReviewsByStoreId = (storeId) => {
@@ -82,7 +76,7 @@ export const useStoreData = () => {
     // Kiểm tra store có phải favorite không
     const isFavorite = (storeId) => {
         if (!isAuthenticated || !currentUser?.id) return false;
-        const numericStoreId = typeof storeId === 'string' ? parseInt(storeId) : storeId;
+        const numericStoreId = typeof storeId === 'string' ? parseInt(storeId, 10) : storeId;
         return favorites.includes(numericStoreId);
     };
 
@@ -93,7 +87,7 @@ export const useStoreData = () => {
             return;
         }
 
-        const numericStoreId = typeof storeId === 'string' ? parseInt(storeId) : storeId;
+        const numericStoreId = typeof storeId === 'string' ? parseInt(storeId, 10) : storeId;
         const isCurrentlyFavorite = favorites.includes(numericStoreId);
 
         if (isCurrentlyFavorite) {
@@ -101,15 +95,19 @@ export const useStoreData = () => {
             setFavorites((prev) => prev.filter(id => id !== numericStoreId));
         } else {
             // Thêm vào favorites
-            setFavorites((prev) => [...prev, numericStoreId]);
+            setFavorites(prev =>
+    prev.includes(numericStoreId)
+        ? prev.filter(id => id !== numericStoreId)
+        : [...prev, numericStoreId]
+);
         }
     };
 
     // Lấy favorite stores của user hiện tại
-    const getFavoriteStores = () => {
-        if (!isAuthenticated || !currentUser?.id) return [];
-        return stores.filter((store) => favorites.includes(store.id));
-    };
+    const favoriteStores = useMemo(() => {
+    if (!isAuthenticated || !currentUser?.id) return [];
+    return stores.filter(store => favorites.includes(store.id));
+}, [stores, favorites, isAuthenticated, currentUser?.id]);
 
     // Filter stores theo rating, services và space_type
     const filterStores = (minRating = 0, selectedServices = [], selectedSpaceTypes = []) => {
@@ -168,52 +166,59 @@ export const useStoreData = () => {
     };
 
     // Thêm review mới vào danh sách và cập nhật store stats (avg_rating, review_count)
-    const addReview = (storeId, newReview) => {
-        // Persist review to localStorage via mocks helper
-        const payloadToPersist = {
-            ...newReview,
-            store_id: storeId,
-            rating: typeof newReview.rating === 'number' ? newReview.rating : Number(newReview.rating) || 0,
-            comment: newReview.comment || '',
-            images: Array.isArray(newReview.images) ? newReview.images : [],
-            user_name: newReview.user_name || newReview.author || '匿名',
-            user_avatar: newReview.user_avatar || newReview.avatar || 'https://api.dicebear.com/7.x/avataaars/svg?seed=random',
-        };
-        const createdReview = persistAddReview(payloadToPersist);
-        console.log('[useStoreData] addReview persisted:', createdReview);
+    const addReview = async (storeId, newReview) => {
+        try {
+            // Persist review to Firebase Firestore
+            const payloadToPersist = {
+                ...newReview,
+                store_id: storeId,
+                rating: typeof newReview.rating === 'number' ? newReview.rating : Number(newReview.rating) || 0,
+                comment: newReview.comment || '',
+                images: Array.isArray(newReview.images) ? newReview.images : [],
+                user_name: newReview.user_name || newReview.author || '匿名',
+                user_avatar: newReview.user_avatar || newReview.avatar || 'https://api.dicebear.com/7.x/avataaars/svg?seed=random',
+            };
+            
+            const createdReview = await firebaseAddReview(payloadToPersist);
+            console.log('[useStoreData] addReview persisted to Firebase:', createdReview);
 
-        // Update local state with the newly persisted review
-        setReviews((prevReviews) => [createdReview, ...prevReviews]);
+            // Update local state with the newly persisted review
+            setReviews((prevReviews) => [createdReview, ...prevReviews]);
 
-        // Update stores stats
-        setStores((prevStores) =>
-            prevStores.map((s) => {
-                if (s.id === storeId) {
-                    const oldCount = s.review_count ?? 0;
-                    const oldAvg = s.avg_rating ?? 0;
-                    const newCount = oldCount + 1;
-                    const newAvg = (oldAvg * oldCount + createdReview.rating) / newCount;
-                    return {
-                        ...s,
-                        review_count: newCount,
-                        avg_rating: parseFloat(newAvg.toFixed(1)),
-                    };
-                }
-                return s;
-            })
-        );
+            // Update stores stats
+            setStores((prevStores) =>
+                prevStores.map((s) => {
+                    if (s.id === storeId) {
+                        const oldCount = s.review_count ?? 0;
+                        const oldAvg = s.avg_rating ?? 0;
+                        const newCount = oldCount + 1;
+                        const newAvg = (oldAvg * oldCount + createdReview.rating) / newCount;
+                        return {
+                            ...s,
+                            review_count: newCount,
+                            avg_rating: parseFloat(newAvg.toFixed(1)),
+                        };
+                    }
+                    return s;
+                })
+            );
 
-        return createdReview;
+            return createdReview;
+        } catch (error) {
+            console.error('[useStoreData] Error adding review:', error);
+            throw error;
+        }
     };
 
     return {
         stores,
         reviews,
         favorites,
+        favoriteStores,
+        isLoadingReviews,
         getReviewsByStoreId,
         isFavorite,
         toggleFavorite,
-        getFavoriteStores,
         filterStores,
         sortStores,
         searchStores,

@@ -46,26 +46,38 @@ export const AuthContext = createContext();
 
 // Provider component
 export const AuthProvider = ({ children }) => {
-    // Load users ngay khi Provider mount
+    // Load users once when Provider mounts
     useEffect(() => {
         loadUsers();
     }, []);
 
+    // Read saved session info (synchronous) to restore session on refresh
+    const savedEmail = typeof window !== 'undefined' ? localStorage.getItem('userEmail') : null;
+    const savedLoginStatus = typeof window !== 'undefined' ? localStorage.getItem('isLoggedIn') : null;
+
     const [currentUser, setCurrentUser] = useState(() => {
-        loadUsers(); // Đảm bảo dữ liệu đã được merge trước khi tìm user
-        const savedEmail = localStorage.getItem('userEmail');
-        if (savedEmail) {
+        // Only restore session if explicitly logged in
+        if (savedEmail && savedLoginStatus === 'true') {
+            // Try to read from persisted mockUsers first for most-accurate data
+            try {
+                const persisted = localStorage.getItem('mockUsers');
+                if (persisted) {
+                    const parsed = JSON.parse(persisted);
+                    const found = parsed.find(u => u.email === savedEmail);
+                    if (found) return found;
+                }
+            } catch (e) {
+                // fall back to in-memory MOCK_USERS
+            }
+
             const foundUser = MOCK_USERS.find(u => u.email === savedEmail);
             return foundUser || null;
         }
         return null;
     });
 
-    const [isAuthenticated, setIsAuthenticated] = useState(() => {
-        const savedEmail = localStorage.getItem('userEmail');
-        const isLoggedIn = localStorage.getItem('isLoggedIn') === 'true';
-        return isLoggedIn && !!savedEmail;
-    });
+    // Consider a session restored only if both saved email and login status exist
+    const [isAuthenticated, setIsAuthenticated] = useState(() => !!(savedEmail && savedLoginStatus === 'true'));
 
     // Hàm login (mock)
     const login = (email, password) => {
